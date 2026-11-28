@@ -324,12 +324,15 @@ System files, all written by `musallahboard-agent install-system` from the
 copies embedded in the binary (`packaging/`): the units in
 `/lib/systemd/system` (`musallahboard-agent.service`,
 `musallahboard-kiosk.service`, `musallahboard-agent-update.{path,service}`,
-`musallahboard-usb-import@.service`, and `musallahboard-rtc.service` with
-`--rtc`), `/etc/udev/rules.d/90-musallahboard-{usb,rtc}.rules` (and
-`85-musallahboard-rtc.rules`), the no-cursor theme under
+`musallahboard-usb-import@.service`, `musallahboard-rtc.service`),
+`/etc/udev/rules.d/90-musallahboard-{usb,rtc}.rules` and
+`85-musallahboard-rtc.rules`, the no-cursor theme under
 `/usr/share/musallahboard/cursors/default/`, `/etc/sudoers.d/musallahboard-agent`,
 `/etc/modules-load.d/musallahboard.conf`, `/usr/bin/start-kiosk.sh` and
-`/usr/share/musallahboard/starting.html`.
+`/usr/share/musallahboard/starting.html`. On a Raspberry Pi it also adds
+`dtoverlay=i2c-rtc,ds3231` (under `[all]`, with a comment naming the agent)
+to `/boot/firmware/config.txt`, or `/boot/config.txt` on older systems,
+unless an `i2c-rtc` overlay is there already (section 10).
 
 The daemon keeps the current and previous content bundle and app release and
 prunes the rest; media not referenced by a kept bundle is deleted.
@@ -701,11 +704,13 @@ results. `musallahboard-agent status` shows what is waiting and when it
 installs.
 
 
-`sudo musallahboard-agent install-system [--rtc]` writes the system files
-embedded in the agent (section 6) where they belong, removes files earlier
-versions installed (`musallahboard-kiosk-watch.path`,
-`musallahboard-kiosk-reload.service`, `kiosk-url`, `waiting.html`), reloads
-systemd and udev and enables the units. It is idempotent; setup.sh runs it.
+`sudo musallahboard-agent install-system` writes the system files embedded
+in the agent (section 6) where they belong, adds the DS3231 overlay to a
+Pi's `config.txt`, removes files earlier versions installed
+(`musallahboard-kiosk-watch.path`, `musallahboard-kiosk-reload.service`,
+`kiosk-url`, `waiting.html`), reloads systemd and udev and enables the
+units. It is idempotent; setup.sh runs it. `--rtc` is accepted and ignored:
+every board gets the RTC files now.
 
 `sudo musallahboard-agent enroll --token=T --backend=URL` binds a device key
 with a one-time token (the maintainer path, and how a board whose SD card was
@@ -829,8 +834,37 @@ minutes off.
   back more than a day, the board also refuses new packages as dated in the
   future until the spoofing stops. Signed content still cannot be replayed
   (sequence and versions are monotonic and do not depend on the clock).
-- A DS3231 RTC is still recommended (`setup.sh --rtc`), and online boards keep
+- A DS3231 RTC is still recommended, and online boards keep
   `systemd-timesyncd`.
+
+### 10.1 RTC detection
+
+Every board is ready for a DS3231 module; nothing has to be enabled when one
+is fitted. `install-system` (setup, and every agent update) puts the pieces
+in place, and each does nothing until a module is there:
+
+- `dtoverlay=i2c-rtc,ds3231` in `config.txt`: at boot the kernel's driver
+  looks for the chip at I2C address 0x68. Fitted, it becomes `/dev/rtc0`;
+  missing, the probe fails quietly and no `rtc0` appears. Being boot
+  configuration, a change to it applies from the next start.
+- `85-musallahboard-rtc.rules` starts `musallahboard-rtc.service`
+  (`hwclock --hctosys`) when `rtc0` appears: the driver is a module, so the
+  kernel's own boot-time read of the RTC is over by then. The service is
+  ordered after `fake-hwclock.service`, so the RTC's time is the one that
+  stands rather than the time saved at the last shutdown.
+- `90-musallahboard-rtc.rules` lets the agent write the RTC.
+
+The agent sees an RTC by `/dev/rtc0` existing, checked each time it needs to
+know, so a module fitted later is used from the start after it is fitted.
+It writes the system clock into the RTC whenever it sets the clock itself
+(an uploader's time, or the floor). A new module holds its factory time
+until then, so set the clock once after fitting one: from a laptop or phone
+(`mbpush clock`, the set-clock button at `http://10.77.0.1/`), or with
+`sudo hwclock -w` on a board whose clock NTP has set.
+
+Fitting one on a Pi 4: with the board off, push the module onto header pins
+1 to 9 (`+` on pin 1, 3.3 V; `D` pin 3, SDA; `C` pin 5, SCL; `-` pin 9,
+ground).
 
 ## 11. Configuration (`/etc/musallahboard/agent.toml`)
 
@@ -895,8 +929,8 @@ files is ignored. The file is written atomically and given the owner of
    --unit=musallahboard-install-system /usr/bin/musallahboard-agent
    install-system`, outside the updater's sandbox, which cannot write them.
    That keeps the units, udev rules, sudoers and the kiosk's
-   `starting.html` matching the agent that runs. `install-system` keeps a
-   board's RTC files without `--rtc` once they are installed. Boards on
+   `starting.html` matching the agent that runs, and is how a board gets
+   RTC detection (section 10.1) without being set up again. Boards on
    1.1.2 or earlier get this from the update after 1.1.3, since the old
    updater runs the update to 1.1.3: run `sudo musallahboard-agent
    install-system` once to catch up sooner.

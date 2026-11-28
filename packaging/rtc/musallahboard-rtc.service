@@ -3,6 +3,10 @@ Description=Set the system clock from the RTC (MusallahBoard)
 Documentation=https://github.com/LensBridge/agent
 # Started by 85-musallahboard-rtc.rules when rtc0 appears.
 DefaultDependencies=no
+# fake-hwclock (on Raspberry Pi OS by default) restores the time saved at the
+# last shutdown, which is behind by however long the board was off. Ordered
+# after it, the RTC's time is the one that stands.
+After=fake-hwclock.service
 Before=time-set.target
 Wants=time-set.target
 

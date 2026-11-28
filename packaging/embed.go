@@ -41,17 +41,20 @@ var System = []File{
 	{"musallahboard-usb-import@.service", "/lib/systemd/system/musallahboard-usb-import@.service", 0o644},
 	{"udev/90-musallahboard-usb.rules", "/etc/udev/rules.d/90-musallahboard-usb.rules", 0o644},
 	{"udev/90-musallahboard-rtc.rules", "/etc/udev/rules.d/90-musallahboard-rtc.rules", 0o644},
+	// Every board can use a DS3231 clock module: these do nothing until one is
+	// fitted (rtc0 never appears), so they are not optional any more.
+	{"rtc/85-musallahboard-rtc.rules", "/etc/udev/rules.d/85-musallahboard-rtc.rules", 0o644},
+	{"rtc/musallahboard-rtc.service", "/lib/systemd/system/musallahboard-rtc.service", 0o644},
 	{"sudoers.d/musallahboard-agent", "/etc/sudoers.d/musallahboard-agent", 0o440},
 	{"modules-load.d/musallahboard.conf", "/etc/modules-load.d/musallahboard.conf", 0o644},
 	{"start-kiosk.sh", "/usr/bin/start-kiosk.sh", 0o755},
 	{"starting.html", "/usr/share/musallahboard/starting.html", 0o644},
 }
 
-// RTC is what a board with a DS3231 clock module also gets (--rtc).
-var RTC = []File{
-	{"rtc/85-musallahboard-rtc.rules", "/etc/udev/rules.d/85-musallahboard-rtc.rules", 0o644},
-	{"rtc/musallahboard-rtc.service", "/lib/systemd/system/musallahboard-rtc.service", 0o644},
-}
+// RTCOverlay is the config.txt line that has a Raspberry Pi's kernel look for
+// a DS3231 clock module at boot. install-system adds it to every Pi: with no
+// module fitted the driver finds nothing and no rtc0 appears.
+const RTCOverlay = "dtoverlay=i2c-rtc,ds3231"
 
 // Obsolete are files earlier versions installed and nothing uses any more;
 // install-system removes them (units are disabled first).

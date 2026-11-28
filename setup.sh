@@ -26,7 +26,7 @@
 #
 # The ethernet service port, where a laptop or phone plugged in can upload
 # signed update packages, is switched on with
-#   bash setup.sh --service-port [--rtc]
+#   bash setup.sh --service-port
 # USB sticks work on every board.
 #
 # Re-running this script is safe.
@@ -97,13 +97,11 @@ KIOSK_URL="http://127.0.0.1:8080/"
 # the address are shared with cmd/agent (serviceport_cli.go) and cmd/mbpush —
 # change them together.
 SERVICE_PORT=0
-SERVICE_PORT_RTC=0
 SERVICE_CONN=musallahboard-service-port
 LAN_CONN=musallahboard-lan
 SERVICE_IFACE=eth0
 SERVICE_ADDR=10.77.0.1/24
 SERVICE_NET=10.77.0.0/24
-RTC_OVERLAY="dtoverlay=i2c-rtc,ds3231"
 SSHD_HARDENING=/etc/ssh/sshd_config.d/kiosk-hardening.conf
 
 # ── Argument parsing ──────────────────────────────────────────────────────────
@@ -126,7 +124,8 @@ Service port (after a normal setup, while still online):
   --service-port         provision the ethernet service port, where a laptop
                          or phone plugged in can upload update packages, and
                          turn it on; skips the normal setup
-  --rtc                  a DS3231 RTC is fitted: enable it, remove fake-hwclock
+  --rtc                  no longer needed: every board uses a DS3231 RTC
+                         module if one is fitted (accepted and ignored)
 
 Update packages (.mbu) are installed with a USB stick, an upload on the
 service port, or: sudo musallahboard-agent import <file.mbu>
@@ -144,16 +143,11 @@ for arg in "$@"; do
         --yes|-y)          export MB_ASSUME_YES=1 ;;
         --service-port)    SERVICE_PORT=1 ;;
         --no-service-port) export MB_SERVICE_PORT=0 ;;
-        --rtc)             SERVICE_PORT_RTC=1 ;;
+        --rtc)             ;; # every board is ready for an RTC now
         -h|--help)         usage; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; usage >&2; exit 1 ;;
     esac
 done
-
-if [[ "$SERVICE_PORT" != "1" && "$SERVICE_PORT_RTC" == "1" ]]; then
-    echo "--rtc only applies with --service-port" >&2
-    exit 1
-fi
 
 # ── Helper: read one answer ───────────────────────────────────────────────────
 # $1 variable to set   $2 prompt text   $3 default
@@ -689,8 +683,11 @@ print_summary() {
   The service port is on: on any network that hands out addresses the
   board is just a client there. (Never serve addresses from this board:
   sudo musallahboard-agent service-port off)
-  To fit a DS3231 clock module as well, re-run this setup with --rtc:
-      curl -fsSL $SETUP_URL | bash -s -- --service-port --rtc
+  A DS3231 clock module keeps the time through power cuts: with the board
+  switched off, push it onto header pins 1-9; it is found at the next start.
+  Then put the right time in it once: set the clock from a laptop or phone
+  (the set-clock button at http://10.77.0.1/), or on a board with internet
+  run: sudo hwclock -w
 
   * Boots multi-user -> musallahboard-kiosk.service -> cage -> browser
   * SSH as $ADMIN_USER to manage the system
@@ -722,8 +719,7 @@ EOF
 # ══ Service port (setup.sh --service-port) ════════════════════════════════════
 # Everything below runs only with --service-port, on a board that has already
 # been set up. See docs/architecture.md, sections 9.5 and 13.
-# Every step is idempotent: re-running it is safe, and is how you add --rtc
-# later.
+# Every step is idempotent: re-running it is safe.
 
 service_port_preflight() {
     [[ $EUID -eq 0 ]] && error "Do not run as root. Run as a user with sudo access."
@@ -739,10 +735,11 @@ service_port_preflight() {
 service_port_install_packages() {
     section "Service port: packages"
     # dnsmasq-base: NetworkManager's "shared" mode runs it for DHCP/DNS.
-    # util-linux-extra: hwclock, which the agent uses to save the time to the RTC.
+    # util-linux-extra: hwclock, which reads a DS3231 RTC at boot and which
+    # the agent uses to save the time to it.
     local pkgs=(dnsmasq-base util-linux-extra)
     # Skip apt when they are already there: re-running setup.sh --service-port
-    # to add --rtc may happen on a board that has no internet any more.
+    # may happen on a board that has no internet any more.
     if dpkg -s "${pkgs[@]}" &>/dev/null; then
         info "${pkgs[*]} already installed"
         return
@@ -843,35 +840,6 @@ service_port_firewall() {
     info "Firewall: DHCP, DNS and uploads (80/tcp from $SERVICE_NET) allowed in on $SERVICE_IFACE"
 }
 
-service_port_rtc() {
-    section "Service port: RTC (DS3231)"
-    local config_txt=/boot/firmware/config.txt
-    [[ -f "$config_txt" ]] || config_txt=/boot/config.txt
-
-    if grep -qxF "$RTC_OVERLAY" "$config_txt"; then
-        info "$RTC_OVERLAY already in $config_txt"
-    else
-        echo "$RTC_OVERLAY" | sudo tee -a "$config_txt" > /dev/null
-        info "Added $RTC_OVERLAY to $config_txt (takes effect after a reboot)"
-    fi
-
-    # fake-hwclock restores the time saved at the last shutdown, which is
-    # wrong by however long the board was off and would fight the RTC.
-    if dpkg -s fake-hwclock &>/dev/null; then
-        sudo apt-get purge -y fake-hwclock
-        info "Removed fake-hwclock"
-    else
-        info "fake-hwclock not installed"
-    fi
-
-    # musallahboard-rtc.service reads the RTC when udev sees rtc0 (the
-    # ds3231 driver is a module, so the kernel's own boot-time read is over by
-    # then). Writing it back is the agent's job.
-    sudo "$BINARY_DEST" install-system --rtc
-    info "RTC read at boot via musallahboard-rtc.service"
-    warn "Reboot once with the RTC fitted. The agent saves the time to it whenever it corrects the clock,"
-    warn "for example on the next upload from a laptop (mbpush or http://10.77.0.1/)."
-}
 
 # Part of the normal setup: everything the service port needs, left OFF, so
 # `sudo musallahboard-agent service-port on` works later without this script
@@ -943,9 +911,6 @@ service_port_main() {
     service_port_install_packages
     service_port_profiles
     service_port_firewall
-    if [[ "$SERVICE_PORT_RTC" == "1" ]]; then
-        service_port_rtc
-    fi
     service_port_switch_on
     service_port_summary
 }
