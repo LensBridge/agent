@@ -70,6 +70,15 @@ rm -f /etc/modules-load.d/musallahboard.conf
 udevadm control --reload 2>/dev/null || true
 info "udev rules removed (USB import, RTC access, RTC boot-time read)"
 
+# The DS3231 lines install-system added to a Pi's config.txt (from its comment
+# to the overlay line). An i2c-rtc line someone added by hand stays.
+for cfg in /boot/firmware/config.txt /boot/config.txt; do
+    if [[ -f "$cfg" ]] && grep -q '^# MusallahBoard: use a DS3231 clock module' "$cfg"; then
+        sed -i '/^# MusallahBoard: use a DS3231 clock module/,/^dtoverlay=i2c-rtc,ds3231$/d' "$cfg"
+        info "Removed the RTC lines from $cfg"
+    fi
+done
+
 # ── Remove binary and scripts ─────────────────────────────────────────────────
 section "Removing binaries and scripts"
 

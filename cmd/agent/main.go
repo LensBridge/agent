@@ -78,7 +78,7 @@ Administration (need sudo):
   musallahboard-agent update now                   Check for a new app or agent and install it now
   musallahboard-agent service-port on|off          eth0 service port + upload server at http://10.77.0.1/
   musallahboard-agent trust show|add|remove|fetch  Keys this board accepts packages from
-  musallahboard-agent install-system [--rtc]       Write the agent's systemd units, udev rules and sudoers file
+  musallahboard-agent install-system               Write the agent's systemd units, udev rules, sudoers file and RTC overlay
   musallahboard-agent enroll --token=X --backend=Y Bind this board to LensBridge with a token (maintainers)
 
 Run by systemd (root):

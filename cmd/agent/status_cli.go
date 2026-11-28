@@ -272,12 +272,13 @@ func printStatus(st cliStatus) {
 			row("", "not confirmed yet (just booted)")
 		default:
 			row("", "NOT CONFIRMED since boot: it may be wrong. Connect the board to the internet,")
-			row("", "fit an RTC (setup.sh --rtc), or set it from http://10.77.0.1/ or `mbpush clock`")
+			row("", "fit a DS3231 RTC, or set it from http://10.77.0.1/ or `mbpush clock`")
 		}
 	}
 	if st.RTC {
 		row("RTC", "present (%s)", rtcDevice)
 	} else {
 		row("RTC", "not found: the clock only survives power cuts through the last update's time")
+		row("", "(a DS3231 module on header pins 1-9 is found at the next start)")
 	}
 }
