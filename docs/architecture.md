@@ -199,7 +199,8 @@ Per type:
 
 **`app`** (signed by a *release* key)
 
-- `version`: required, `MAJOR.MINOR.PATCH` (digits only).
+- `version`: required, `MAJOR.MINOR.PATCH` (digits only), or a development
+  build's `MAJOR.MINOR.PATCH-dev.N` (section 4.5).
 - `app.localApi`: required integer, the local API version (section 7) the build
   needs. The agent refuses a build needing a newer API than it serves, with
   "update the agent first".
@@ -208,7 +209,8 @@ Per type:
 
 **`agent`** (signed by a *release* key)
 
-- `version`: required, `MAJOR.MINOR.PATCH`.
+- `version`: required, `MAJOR.MINOR.PATCH`, or `MAJOR.MINOR.PATCH-dev.N`
+  (section 4.5).
 - `agent.arch`: `arm64` or `amd64`; must equal the board's `GOARCH`.
 - `agent.binary`: the path in `files` of the executable (normally
   `musallahboard-agent`). It is the only file.
@@ -252,7 +254,8 @@ verifies, is refused.
 `mbpack` (agent repo, `cmd/mbpack`) builds, signs and inspects packages:
 
 ```
-mbpack keygen                                   print a new seed, public key and key id
+mbpack keygen [--out F]                         print a new seed (or write it to F, 0600), public key and key id
+mbpack pubkey --key-file K                      print the public key of a seed
 mbpack app   --version 2.1.0 --local-api 2 --key-file K dist/ -o musallahboard-app-2.1.0.mbu
 mbpack agent --version 0.3.0 --arch arm64 --key-file K build/musallahboard-agent-arm64 -o ...
 mbpack verify [--content-key B64]... [--release-key B64]... file.mbu
@@ -263,6 +266,26 @@ mbpack inspect file.mbu
 environment variable). The frontend repo also carries a dependency-free Node
 packer (`scripts/package-mbu.mjs`) producing the same format. Content
 packages and setup files are made by the backend.
+
+### 4.5 Development builds
+
+A software package may carry a development version, `MAJOR.MINOR.PATCH-dev.N`
+(N digits only, no leading zero, at most 18 digits; `make dev-package` uses
+the UTC time, `YYYYMMDDhhmmss`). It orders after every release before
+`MAJOR.MINOR.PATCH`, after its own builds with a smaller N, and before the
+`MAJOR.MINOR.PATCH` release itself, so each dev build installs over the last
+and the release replaces them all (`mbu.CompareVersions`). Nothing else
+changes: a dev package is verified and installed exactly like a release.
+
+What keeps dev builds off real boards is the key, not the version: they are
+signed with a separate dev key that is never compiled in and that only test
+boards trust (`trust add release <dev public key>`, which `make dev-trust`
+runs). Release channels only ever offer plain `MAJOR.MINOR.PATCH` (section
+9.4), and the release workflow refuses any other tag. A dev agent is built
+with the production release keys compiled in, so its board still takes real
+releases. Agents up to 1.2.0 refuse `-dev` versions, so a board's first dev
+agent is installed over SSH (`make dev-bootstrap`). README.md, "Development
+builds", is the workflow.
 
 ## 5. Trust store
 
@@ -593,6 +616,12 @@ seconds and is retried once on a fresh connection. Each URL returns:
 ```json
 { "version": "2.1.0", "url": "https://…/musallahboard-app-2.1.0.mbu", "sha256": "…", "bytes": 1234567 }
 ```
+
+A channel's `version` must be a release, `MAJOR.MINOR.PATCH`; a
+`-dev.N` version there is an error. A board running a dev build
+(section 4.5) follows the channels like any other, so the release its dev
+build leads up to replaces it; an unversioned local build (`dev`) does not
+follow the agent channel.
 
 If `version` is newer than what is installed and what is already waiting (and
 not rejected), it downloads `url` (size-capped, sha256-checked), verifies it

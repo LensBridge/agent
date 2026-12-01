@@ -113,6 +113,59 @@ make mbpack && build/mbpack keygen    # prints a private seed, a public key and 
 
 Pushing a tag (`0.3.0`) runs `.github/workflows/release.yml`: tests, builds, signs `musallahboard-agent-<version>-<arch>.mbu`, and publishes them with `agent-channel-<arch>.json`, the raw agent binaries setup.sh installs, and the `mbpush` binaries. Locally: `MB_RELEASE_SIGNING_KEY=<seed> make package-mbu VERSION=0.3.0 RELEASE_KEYS=<public key>`.
 
+### Development builds
+
+To try a change on a test board without publishing anything, build and sign a
+**dev build**: versioned `<next patch>-dev.<UTC time>` (for example
+`1.2.1-dev.20261201153000`) and signed with a dev key that only your test
+boards trust. Each dev build installs over the one before, and the real
+release of that version (`1.2.1`) replaces them all, through the channel or
+any other way. Production boards never trust the dev key, so a dev package
+that ends up on one is refused. docs/architecture.md, section 4.5.
+
+Once, on your machine:
+
+```bash
+make dev-keygen    # writes ~/.config/musallahboard/dev-signing.key (0600)
+echo '<MB_RELEASE_PUBLIC_KEYS>' > ~/.config/musallahboard/release-keys
+```
+
+The second file holds the production release **public** keys (the repository
+variable `MB_RELEASE_PUBLIC_KEYS`, or `musallahboard-agent trust show` on a
+board). They are compiled into dev agents too, so a test board still takes
+real releases; `make dev-package` refuses to build without them.
+
+Once per test board, over SSH (the admin account set up by `setup.sh`):
+
+```bash
+make dev-bootstrap BOARD=admin@board.local
+```
+
+This trusts the dev key on the board and installs a first dev agent directly,
+since agents up to 1.2.0 refuse `-dev` versions as packages. A board already
+running a newer agent only needs `make dev-trust BOARD=admin@board.local`.
+
+Then, for every change:
+
+```bash
+make dev-push BOARD=admin@board.local   # build, sign and install over SSH
+make dev-push                           # the same over the service port (10.77.0.1)
+make dev-package                        # only build/dev/*.mbu, e.g. for a USB stick
+```
+
+`DEV_ARCH=amd64` builds for a `vm/mbvm` board. The board app has the same:
+`npm run package:dev -- --push admin@board.local` in the MusallahBoard repo,
+with the same key. To stop testing on a board, remove the dev key with `sudo
+musallahboard-agent trust remove <key id>`; it moves on with the next
+release.
+
+**In CI:** every push to `develop` runs `.github/workflows/dev.yml`, which
+tests and attaches dev packages for arm64 and amd64 to the workflow run as an
+artifact (nothing is released). Push one with `mbpush --ssh admin@board <file>`.
+It needs the dev key's seed (the key file's only line) in the repository
+secret `MB_DEV_SIGNING_KEY`; the MusallahBoard repo's `dev.yml` does the same
+for the board app with the same secret.
+
 ### Trust management
 
 Keys live in `/etc/musallahboard/trust.json` (root-owned). The content key is pinned by `setup.sh`; `sudo musallahboard-agent trust fetch` re-reads the backend's (for example after a key rotation). Release keys are compiled in and can be extended there.

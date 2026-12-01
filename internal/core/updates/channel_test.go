@@ -139,11 +139,15 @@ func TestAppChannelSizeMismatch(t *testing.T) {
 }
 
 func TestChannelValidation(t *testing.T) {
-	cs := newChannelServer(t, "2.1", appPackageBytes(t, "2.1.0"))
-	e := newEnv(t)
-	err := e.s.checkChannel(context.Background(), mbu.TypeApp, cs.URL+"/channel.json")
-	if err == nil || !strings.Contains(err.Error(), "MAJOR.MINOR.PATCH") {
-		t.Fatalf("err = %v", err)
+	// A channel offers releases only: a development build is never
+	// published to one, and a channel that names one is broken.
+	for _, v := range []string{"2.1", "2.1.1-dev.20261201120000"} {
+		cs := newChannelServer(t, v, appPackageBytes(t, "2.1.0"))
+		e := newEnv(t)
+		err := e.s.checkChannel(context.Background(), mbu.TypeApp, cs.URL+"/channel.json")
+		if err == nil || !strings.Contains(err.Error(), "MAJOR.MINOR.PATCH") {
+			t.Fatalf("%s: err = %v", v, err)
+		}
 	}
 }
 
@@ -161,6 +165,8 @@ func TestAgentChannel(t *testing.T) {
 		{"older skips", "0.3.0", "0.2.9", nil, 0, ""},
 		{"rejected skips", "0.3.0", "0.4.0", []string{"0.4.0"}, 0, ""},
 		{"dev build skips", "dev", "0.4.0", nil, 0, ""},
+		{"its release replaces a dev build", "0.4.0-dev.20261201120000", "0.4.0", nil, 1, "0.4.0"},
+		{"an older release does not", "0.4.0-dev.20261201120000", "0.3.9", nil, 0, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

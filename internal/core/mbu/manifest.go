@@ -164,9 +164,11 @@ func (m *Manifest) Describe() string {
 }
 
 var (
-	segmentRE  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
-	sha256RE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	versionRE  = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+	segmentRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+	sha256RE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// A release, MAJOR.MINOR.PATCH, optionally followed by -dev.N for a
+	// development build (see CompareVersions).
+	versionRE  = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-dev\.(0|[1-9][0-9]{0,17}))?$`)
 	payloadRE  = regexp.MustCompile(`^payloads/(\d{4}-\d{2}-\d{2})\.json$`)
 	mediaRE    = regexp.MustCompile(`^media/([0-9a-f]{64})\.([a-z0-9]{1,10})$`)
 	uuidLikeRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -200,12 +202,23 @@ func ValidPath(name string) error {
 	return nil
 }
 
-// ValidVersion reports whether v is MAJOR.MINOR.PATCH.
+// ValidVersion reports whether v is a software version: a release,
+// MAJOR.MINOR.PATCH, or a development build, MAJOR.MINOR.PATCH-dev.N.
 func ValidVersion(v string) bool { return versionRE.MatchString(v) }
 
-// CompareVersions compares two MAJOR.MINOR.PATCH versions: -1, 0 or 1. An
-// invalid version sorts before every valid one, so "dev" is older than any
-// release.
+// ValidReleaseVersion reports whether v is a release, MAJOR.MINOR.PATCH, with
+// no -dev suffix. Release channels only ever offer releases.
+func ValidReleaseVersion(v string) bool { return ValidVersion(v) && !IsDevVersion(v) }
+
+// IsDevVersion reports whether v is a valid development build version,
+// MAJOR.MINOR.PATCH-dev.N.
+func IsDevVersion(v string) bool { return ValidVersion(v) && strings.Contains(v, "-dev.") }
+
+// CompareVersions compares two software versions: -1, 0 or 1. A development
+// build X.Y.Z-dev.N comes after every X.Y.(Z-1) release and its own earlier
+// builds, and before the X.Y.Z release it leads up to, so publishing X.Y.Z
+// replaces it. An invalid version sorts before every valid one, so "dev" (an
+// unversioned local build) is older than anything.
 func CompareVersions(a, b string) int {
 	pa, oka := parseVersion(a)
 	pb, okb := parseVersion(b)
@@ -225,15 +238,36 @@ func CompareVersions(a, b string) int {
 			return 1
 		}
 	}
+	// Same MAJOR.MINOR.PATCH. pa[3] is the dev build number, or -1 for the
+	// release itself, which ranks above all of them.
+	rank := func(p [4]int64) int64 {
+		if p[3] < 0 {
+			return 1<<63 - 1
+		}
+		return p[3]
+	}
+	switch ra, rb := rank(pa), rank(pb); {
+	case ra < rb:
+		return -1
+	case ra > rb:
+		return 1
+	}
 	return 0
 }
 
-func parseVersion(v string) ([3]int64, bool) {
-	var out [3]int64
-	if !ValidVersion(v) {
+// parseVersion returns MAJOR, MINOR, PATCH and the dev build number (-1 for a
+// release).
+func parseVersion(v string) ([4]int64, bool) {
+	out := [4]int64{0, 0, 0, -1}
+	m := versionRE.FindStringSubmatch(v)
+	if m == nil {
 		return out, false
 	}
-	for i, p := range strings.SplitN(v, ".", 3) {
+	parts := []string{m[1], m[2], m[3]}
+	if m[5] != "" {
+		parts = append(parts, m[5])
+	}
+	for i, p := range parts {
 		n, err := strconv.ParseInt(p, 10, 64)
 		if err != nil {
 			return out, false
@@ -386,7 +420,7 @@ func (m *Manifest) checkContent() error {
 
 func (m *Manifest) checkApp() error {
 	if !ValidVersion(m.Version) {
-		return fmt.Errorf("app package version %q is not MAJOR.MINOR.PATCH", m.Version)
+		return fmt.Errorf("app package version %q is not MAJOR.MINOR.PATCH (or MAJOR.MINOR.PATCH-dev.N)", m.Version)
 	}
 	if m.App == nil || m.App.LocalAPI <= 0 {
 		return fmt.Errorf("app package has no app.localApi")
@@ -399,7 +433,7 @@ func (m *Manifest) checkApp() error {
 
 func (m *Manifest) checkAgent() error {
 	if !ValidVersion(m.Version) {
-		return fmt.Errorf("agent package version %q is not MAJOR.MINOR.PATCH", m.Version)
+		return fmt.Errorf("agent package version %q is not MAJOR.MINOR.PATCH (or MAJOR.MINOR.PATCH-dev.N)", m.Version)
 	}
 	a := m.Agent
 	if a == nil || (a.Arch != "arm64" && a.Arch != "amd64") {

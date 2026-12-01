@@ -1,0 +1,71 @@
+name: Dev build
+
+# Every push to develop builds dev agent packages (X.Y.Z-dev.N, signed with
+# the dev key) and attaches them to the workflow run as an artifact. Nothing
+# is published: no release, no channel, so no board picks them up by itself.
+# Download the artifact from the run's page and push it to a test board that
+# trusts the dev key (README.md, "Development builds"):
+#
+#   mbpush --ssh admin@board musallahboard-agent-<version>-arm64.mbu
+#
+# Needs, in the repository settings:
+#   - secret MB_DEV_SIGNING_KEY: the dev key's base64 seed (make dev-keygen;
+#     it is the file's only line). Without it this workflow only tests.
+#   - variable MB_RELEASE_PUBLIC_KEYS: the release public keys, compiled into
+#     dev agents too so test boards still take real releases.
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dev:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_KEYS: ${{ vars.MB_RELEASE_PUBLIC_KEYS }}
+      MB_DEV_SIGNING_KEY: ${{ secrets.MB_DEV_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Every tag, so the dev version is one patch above the latest release.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test ./...
+
+      - name: Check signing configuration
+        id: config
+        run: |
+          if [[ -z "$MB_DEV_SIGNING_KEY" ]]; then
+            echo "::notice::Repository secret MB_DEV_SIGNING_KEY is not set, so no dev packages were built."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$RELEASE_KEYS" ]]; then
+            echo "::error::Repository variable MB_RELEASE_PUBLIC_KEYS is not set."
+            exit 1
+          fi
+          echo "sign=true" >> "$GITHUB_OUTPUT"
+          echo "DEV_VERSION=$(make -s dev-version)" >> "$GITHUB_ENV"
+
+      - name: Build and sign dev packages
+        if: steps.config.outputs.sign == 'true'
+        run: |
+          make dev-package DEV_ARCH=arm64
+          make dev-package DEV_ARCH=amd64
+
+      - uses: actions/upload-artifact@v4
+        if: steps.config.outputs.sign == 'true'
+        with:
+          name: musallahboard-agent-${{ env.DEV_VERSION }}
+          path: build/dev/*.mbu
+          if-no-files-found: error
+          retention-days: 30

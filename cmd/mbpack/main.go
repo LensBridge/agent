@@ -1,7 +1,8 @@
 // Command mbpack builds, signs, verifies and inspects MusallahBoard update
 // packages (.mbu, docs/architecture.md section 4).
 //
-//	mbpack keygen
+//	mbpack keygen [--out seed-file]
+//	mbpack pubkey (--key-file K | --key-env NAME)
 //	mbpack app   --version 2.1.0 --local-api 2 (--key-file K | --key-env NAME)... <dist dir> -o out.mbu
 //	mbpack agent --version 0.3.0 --arch arm64  (--key-file K | --key-env NAME)... <binary>   -o out.mbu
 //	mbpack verify [--content-key B64]... [--release-key B64]... <file.mbu>
@@ -35,7 +36,9 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "keygen":
-		err = keygen()
+		err = keygen(os.Args[2:])
+	case "pubkey":
+		err = pubkey(os.Args[2:])
 	case "app":
 		err = buildApp(os.Args[2:])
 	case "agent":
@@ -55,7 +58,8 @@ func main() {
 
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
-  mbpack keygen
+  mbpack keygen [--out seed-file]
+  mbpack pubkey (--key-file F | --key-env NAME)
   mbpack app   --version X.Y.Z --local-api N (--key-file F | --key-env NAME)... <dist dir> -o out.mbu
   mbpack agent --version X.Y.Z --arch arm64|amd64 (--key-file F | --key-env NAME)... <binary> -o out.mbu
   mbpack verify [--content-key B64]... [--release-key B64]... <file.mbu>
@@ -69,14 +73,62 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-func keygen() error {
+// keygen prints a new key. With --out it writes the seed to that file (0600,
+// never over an existing one) instead of printing it.
+func keygen(args []string) error {
+	fs := flag.NewFlagSet("keygen", flag.ExitOnError)
+	out := fs.String("out", "", "write the private seed to this file (created 0600) instead of printing it")
+	if pos, err := parseArgs(fs, args); err != nil || len(pos) != 0 {
+		usage()
+	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("private seed (keep secret): %s\n", base64.StdEncoding.EncodeToString(priv.Seed()))
+	seed := base64.StdEncoding.EncodeToString(priv.Seed())
+	if *out != "" {
+		if err := os.MkdirAll(filepath.Dir(*out), 0o700); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			if errors.Is(err, iofs.ErrExist) {
+				return fmt.Errorf("%s already exists; not replacing a key", *out)
+			}
+			return err
+		}
+		if _, err := fmt.Fprintln(f, seed); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		fmt.Printf("private seed written to:    %s\n", *out)
+	} else {
+		fmt.Printf("private seed (keep secret): %s\n", seed)
+	}
 	fmt.Printf("public key:                 %s\n", base64.StdEncoding.EncodeToString(pub))
 	fmt.Printf("key id:                     %s\n", trust.KeyID(pub))
+	return nil
+}
+
+// pubkey prints the base64 public key of one signing key, alone on a line,
+// for scripts (`trust add release $(mbpack pubkey --key-file K)`).
+func pubkey(args []string) error {
+	fs := flag.NewFlagSet("pubkey", flag.ExitOnError)
+	keys := signingFlags(fs)
+	if pos, err := parseArgs(fs, args); err != nil || len(pos) != 0 {
+		usage()
+	}
+	signers, err := keys()
+	if err != nil {
+		return err
+	}
+	if len(signers) != 1 {
+		return errors.New("pubkey takes exactly one key")
+	}
+	fmt.Println(base64.StdEncoding.EncodeToString(signers[0].Public().(ed25519.PublicKey)))
 	return nil
 }
 
@@ -134,7 +186,7 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 
 func buildApp(args []string) error {
 	fs := flag.NewFlagSet("app", flag.ExitOnError)
-	version := fs.String("version", "", "app version, MAJOR.MINOR.PATCH")
+	version := fs.String("version", "", "app version, MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-dev.N")
 	localAPI := fs.Int("local-api", 2, "local kiosk API version the build needs")
 	out := fs.String("o", "", "output file")
 	keys := signingFlags(fs)
@@ -174,7 +226,7 @@ func buildApp(args []string) error {
 
 func buildAgent(args []string) error {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	version := fs.String("version", "", "agent version, MAJOR.MINOR.PATCH")
+	version := fs.String("version", "", "agent version, MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-dev.N")
 	arch := fs.String("arch", "arm64", "arm64 or amd64")
 	out := fs.String("o", "", "output file")
 	keys := signingFlags(fs)

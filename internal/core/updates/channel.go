@@ -121,9 +121,11 @@ func (s *Scheduler) checkChannel(ctx context.Context, kind mbu.Type, channelURL 
 	case mbu.TypeAgent:
 		installed = s.d.AgentVersion
 		if !mbu.ValidVersion(installed) {
-			// A developer build ("dev") sorts before every release, so it
-			// would be replaced by the first channel check. Someone running
-			// a dev build on a board wants to keep it.
+			// An unversioned local build ("dev") sorts before every
+			// release, so it would be replaced by the first channel check.
+			// Someone running one on a board wants to keep it. A versioned
+			// development build (X.Y.Z-dev.N) does follow the channel: the
+			// X.Y.Z release it leads up to replaces it.
 			s.log.Info("not following the agent channel: this is a development build", "version", installed)
 			return nil
 		}
@@ -183,7 +185,8 @@ func (s *Scheduler) fetchChannel(ctx context.Context, channelURL string) (*Chann
 	}
 	ch.SHA256 = strings.ToLower(ch.SHA256)
 	switch {
-	case !mbu.ValidVersion(ch.Version):
+	case !mbu.ValidReleaseVersion(ch.Version):
+		// Channels carry releases only; a -dev build is pushed by hand.
 		return nil, fmt.Errorf("channel version %q is not MAJOR.MINOR.PATCH", ch.Version)
 	case ch.URL == "":
 		return nil, fmt.Errorf("channel has no url")

@@ -270,10 +270,49 @@ func TestCompareVersions(t *testing.T) {
 	}{
 		{"1.2.3", "1.2.3", 0}, {"1.2.10", "1.2.9", 1}, {"0.9.0", "1.0.0", -1},
 		{"dev", "0.0.1", -1}, {"1.0.0", "dev", 1}, {"01.0.0", "1.0.0", -1},
+		// Development builds: after the release before them, before the
+		// release they lead up to, ordered among themselves by N.
+		{"1.2.4-dev.20261201120000", "1.2.3", 1},
+		{"1.2.4-dev.20261201120000", "1.2.4", -1},
+		{"1.2.4", "1.2.4-dev.99999999999999", 1},
+		{"1.2.4-dev.20261201120001", "1.2.4-dev.20261201120000", 1},
+		{"1.2.4-dev.2", "1.2.4-dev.10", -1},
+		{"1.2.4-dev.5", "1.2.4-dev.5", 0},
+		{"1.3.0-dev.1", "1.2.9", 1},
+		{"1.2.4-dev.01", "0.0.1", -1}, // leading zero: invalid
+		{"1.2.4-rc.1", "0.0.1", -1},   // only -dev.N is a version
 	}
 	for _, c := range cases {
 		if got := CompareVersions(c.a, c.b); got != c.want {
 			t.Errorf("CompareVersions(%s, %s) = %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestVersionKinds(t *testing.T) {
+	cases := []struct {
+		v                 string
+		valid, release, d bool
+	}{
+		{"1.2.3", true, true, false},
+		{"1.2.4-dev.20261201120000", true, false, true},
+		{"1.2.4-dev.0", true, false, true},
+		{"1.2.4-dev.", false, false, false},
+		{"1.2.4-dev.1.2", false, false, false},
+		{"1.2.4-dev", false, false, false},
+		{"1.2.4-beta.1", false, false, false},
+		{"1.2.4-dev.1234567890123456789", false, false, false}, // 19 digits
+		{"dev", false, false, false},
+	}
+	for _, c := range cases {
+		if got := ValidVersion(c.v); got != c.valid {
+			t.Errorf("ValidVersion(%q) = %v, want %v", c.v, got, c.valid)
+		}
+		if got := ValidReleaseVersion(c.v); got != c.release {
+			t.Errorf("ValidReleaseVersion(%q) = %v, want %v", c.v, got, c.release)
+		}
+		if got := IsDevVersion(c.v); got != c.d {
+			t.Errorf("IsDevVersion(%q) = %v, want %v", c.v, got, c.d)
 		}
 	}
 }

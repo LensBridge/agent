@@ -203,6 +203,35 @@ func TestAppRules(t *testing.T) {
 	}
 }
 
+// A development build installs over the release before it, newer builds of it
+// over older ones, and the release it leads up to over all of them.
+func TestAppDevBuilds(t *testing.T) {
+	im, l, _, _ := setup(t)
+	ctx := context.Background()
+	steps := []struct {
+		version string
+		want    string
+		current string
+	}{
+		{"2.1.0", ActionInstalled, "2.1.0"},
+		{"2.1.1-dev.20261201120000", ActionInstalled, "2.1.1-dev.20261201120000"},
+		{"2.1.1-dev.20261201110000", ActionOutdated, "2.1.1-dev.20261201120000"},
+		{"2.1.1-dev.20261201120000", ActionUnchanged, "2.1.1-dev.20261201120000"},
+		{"2.1.1-dev.20261201130000", ActionInstalled, "2.1.1-dev.20261201130000"},
+		{"2.1.0", ActionOutdated, "2.1.1-dev.20261201130000"},
+		{"2.1.1", ActionInstalled, "2.1.1"},
+		{"2.1.1-dev.20261201140000", ActionOutdated, "2.1.1"},
+	}
+	for _, s := range steps {
+		if r := one(t, im.Import(ctx, SourceUpload, []string{app(t, s.version, 2)})); r.Action != s.want {
+			t.Fatalf("%s: %+v, want %s", s.version, r, s.want)
+		}
+		if a, err := l.CurrentApp(); err != nil || a.Manifest.Version != s.current {
+			t.Fatalf("after %s: current app %+v %v, want %s", s.version, a, err, s.current)
+		}
+	}
+}
+
 func TestAgentStagingRequeuesTheRest(t *testing.T) {
 	im, l, _, sc := setup(t)
 	var staged *notice.Notice
