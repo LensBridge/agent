@@ -112,6 +112,9 @@ if command -v ufw &>/dev/null; then
     ufw delete allow in on eth0 to any port 53 >/dev/null 2>&1 || true
     ufw delete allow in on eth0 from 10.77.0.0/24 to any port 80 proto tcp >/dev/null 2>&1 || true
 fi
+rm -f /etc/NetworkManager/dnsmasq-shared.d/musallahboard-service-port.conf
+rm -f /etc/NetworkManager/dispatcher.d/90-musallahboard-service-port
+rm -f /etc/tmpfiles.d/musallahboard.conf
 info "Service port removed (if it was set up)"
 
 # ── Remove config and state ───────────────────────────────────────────────────

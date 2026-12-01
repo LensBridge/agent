@@ -14,7 +14,7 @@ import (
 	updateanim "github.com/LensBridge/agent/update-anim"
 )
 
-//go:embed *.service *.path start-kiosk.sh starting.html udev sudoers.d modules-load.d rtc
+//go:embed *.service *.path start-kiosk.sh starting.html udev sudoers.d modules-load.d rtc networkmanager tmpfiles.d
 var files embed.FS
 
 // File is one system file: its name in this directory, where it goes, and
@@ -47,6 +47,14 @@ var System = []File{
 	{"rtc/musallahboard-rtc.service", "/lib/systemd/system/musallahboard-rtc.service", 0o644},
 	{"sudoers.d/musallahboard-agent", "/etc/sudoers.d/musallahboard-agent", 0o440},
 	{"modules-load.d/musallahboard.conf", "/etc/modules-load.d/musallahboard.conf", 0o644},
+	// The ethernet service port (docs/architecture.md, section 13): dnsmasq
+	// answers a laptop's request for its old address at once, and the leases
+	// the port handed out are forgotten when it goes down and at boot, so the
+	// service-port guard counts only the devices on the cable now. They do
+	// nothing on a board whose service port is off.
+	{"networkmanager/dnsmasq-shared.conf", "/etc/NetworkManager/dnsmasq-shared.d/musallahboard-service-port.conf", 0o644},
+	{"networkmanager/90-musallahboard-service-port", "/etc/NetworkManager/dispatcher.d/90-musallahboard-service-port", 0o755},
+	{"tmpfiles.d/musallahboard.conf", "/etc/tmpfiles.d/musallahboard.conf", 0o644},
 	{"start-kiosk.sh", "/usr/bin/start-kiosk.sh", 0o755},
 	{"starting.html", "/usr/share/musallahboard/starting.html", 0o644},
 }

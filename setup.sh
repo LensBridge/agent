@@ -777,21 +777,25 @@ service_port_profiles() {
     #  1. A DHCP client ($LAN_CONN, default priority). Plugged into a real
     #     network, the board just gets an address there, as it does today.
     #     A laptop runs no DHCP server, so with one plugged in this fails
-    #     after ipv4.dhcp-timeout and, with the single retry `service-port on`
-    #     gives it, NetworkManager moves on to...
+    #     after ipv4.dhcp-timeout (IPv4 is required, so it does not wait on
+    #     IPv6 as well) and, with the single attempt `service-port on` gives
+    #     it, NetworkManager moves on to...
     #  2. the service port ($SERVICE_CONN): shared mode, i.e. a DHCP server,
     #     at the lowest priority NetworkManager has (-999). It only ever
     #     autoconnects after every other eth0 profile has failed.
     #
     # This is what stops a board booted on a building's network from handing
     # out addresses there. The remaining exposure is a network whose DHCP
-    # server does not answer within 30 s.
+    # server does not answer within 15 s, which the agent's service-port
+    # guard covers. The timeout and may-fail match lanForServicePort in
+    # cmd/agent/serviceport_cli.go: change them together.
     local lan_props=(
         connection.interface-name "$SERVICE_IFACE"
         connection.autoconnect yes
         connection.autoconnect-priority 0
         ipv4.method auto
-        ipv4.dhcp-timeout 30
+        ipv4.dhcp-timeout 15
+        ipv4.may-fail no
         ipv6.method auto
     )
     local existing

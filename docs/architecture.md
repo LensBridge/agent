@@ -1004,17 +1004,47 @@ outcome is also `lastAgentUpdate` in `/api/local/status`.
 
 Two NetworkManager
 profiles on eth0, `musallahboard-lan` (DHCP client, priority 0,
-`ipv4.dhcp-timeout 30`) tried first, then `musallahboard-service-port`
-(`ipv4.method shared`, `10.77.0.1/24`, priority -999), whose autoconnect is
-owned by `musallahboard-agent service-port on|off`. A board plugged into a real
-network stays a client there; a laptop or phone plugged straight in gets an
-address from the board within about a minute.
+`ipv4.dhcp-timeout 15`, `ipv4.may-fail no`) tried first, then
+`musallahboard-service-port` (`ipv4.method shared`, `10.77.0.1/24`, priority
+-999), whose autoconnect is owned by `musallahboard-agent service-port on|off`.
+A board plugged into a real network stays a client there; a laptop or phone
+plugged straight in gets an address from the board within about half a
+minute.
+
+How long that takes is set by two clocks, the board's and the laptop's:
+
+- **The board** serves addresses only once `musallahboard-lan` has failed.
+  `service-port on` gives it one DHCP attempt of 15 s (NetworkManager's
+  default is four of 45 s), with IPv4 required so it fails as soon as DHCP
+  does rather than also waiting on an IPv6 router advertisement a laptop
+  never sends. So the board serves from about 16 s after the cable goes in.
+  `setup.sh` creates the profile with these settings, and `install-system`
+  (run after every agent update) applies them to a board whose service port
+  is on, so boards set up earlier get them too.
+- **The laptop** asks only every so often: Windows at about 0, 4, 12, 28 and
+  60 s, then gives up, takes a 169.254.x.x address and asks again five
+  minutes later. It first asks for the address it had last, here or on any
+  other network. NetworkManager's dnsmasq, by default, silently ignores such
+  a request when it has no lease on record for that device, which after a
+  reboot or an hour is every device, and the laptop then loses a timeout of
+  its own (15 to 22 s for Linux's dhclient) before asking afresh, often
+  pushing it past its last try. `/etc/NetworkManager/dnsmasq-shared.d/
+  musallahboard-service-port.conf` makes dnsmasq `dhcp-authoritative`: it
+  confirms the old address at once if it is free, or refuses it so the laptop
+  asks for a new one straight away.
+
+The leases file holds only the current cable's devices: the dispatcher script
+`/etc/NetworkManager/dispatcher.d/90-musallahboard-service-port` deletes it
+when the service port goes down, and `/etc/tmpfiles.d/musallahboard.conf` at
+boot. Nothing is lost by that, since dnsmasq is authoritative, and it keeps
+leases from earlier cables (dnsmasq keeps a lease for an hour) from adding up
+to a "network" in the guard's count below.
 
 The service port is **on by default** (`service_port` defaults to true;
 `setup.sh` runs `service-port on`, `--no-service-port` opts out), so a board
 with no internet takes updates from a phone or laptop with nothing to switch
 first. The remaining exposure, a building network whose DHCP server does not
-answer within 30 s (or a lease that lapses), is covered by the agent's
+answer within 15 s (or a lease that lapses), is covered by the agent's
 **service-port guard** (`internal/core/portguard`), which runs whenever
 `service_port` is on. Every 15 s, while `musallahboard-service-port` is the
 connection on eth0, it counts the devices it can see there: the leases in

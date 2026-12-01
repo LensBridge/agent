@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/LensBridge/agent/internal/core/config"
 	"github.com/LensBridge/agent/internal/core/fsutil"
 	"github.com/LensBridge/agent/packaging"
 )
@@ -47,7 +48,20 @@ func runInstallSystem(args []string) {
 	if rtcErr != nil {
 		warnf("RTC detection not set up: %v", rtcErr)
 	}
-	if len(changed) == 0 && rtc == "" {
+	// A board whose service port is on gets the current DHCP client settings
+	// for eth0 (serviceport_cli.go), so an update brings the faster service
+	// port to boards set up before them. It changes nothing on a cable that
+	// is plugged in now: NetworkManager uses them from the next connection.
+	lan := ""
+	if cfg, err := config.Load(defaultConfigPath); err == nil && cfg.ServicePort() {
+		if ok, err := tuneLANForServicePort(); err != nil {
+			warnf("service port: %v", err)
+		} else if ok {
+			lan = "configured NetworkManager connection " + lanConn + " for the service port"
+			fmt.Println("  " + lan)
+		}
+	}
+	if len(changed) == 0 && rtc == "" && lan == "" {
 		fmt.Println("System files are up to date.")
 	}
 

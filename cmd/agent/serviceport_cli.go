@@ -97,20 +97,71 @@ func runServicePort(args []string) {
 //
 //   - lanConn, a plain DHCP client profile at the default priority, tried
 //     first. On a real network it gets an address and the board is just a
-//     client there. `service-port on` gives it a single autoconnect retry, so when
-//     a laptop (which runs no DHCP server) is plugged in it fails once and
-//     NetworkManager moves on.
+//     client there. `service-port on` gives it lanForServicePort, so when a
+//     laptop (which runs no DHCP server) is plugged in it fails once, after
+//     the DHCP timeout, and NetworkManager moves on.
 //   - serviceConn, the shared/DHCP-server profile, at the lowest priority
 //     NetworkManager allows, so it is only ever autoconnected after every
 //     other eth0 profile has failed.
 //
 // So a board booted plugged into a building's network comes up as a DHCP
 // client, not a DHCP server, unless that network's DHCP server fails to answer
-// within the 30 s DHCP timeout setup.sh gives lanConn. See docs/architecture.md, section 13.
+// within lanConn's DHCP timeout. See docs/architecture.md, section 13.
 const (
 	lanConn             = "musallahboard-lan"
 	servicePortPriority = "-999" // NM_SETTING_CONNECTION_AUTOCONNECT_PRIORITY_MIN
 )
+
+// lanForServicePort is lanConn's settings while the service port is on. They
+// decide how soon a laptop gets an address: the board serves one only once
+// lanConn has failed, and a laptop asks only every so often (Windows at
+// about 0, 4, 12, 28 and 60 s, then gives up for five minutes).
+//
+//   - One DHCP attempt (NetworkManager's default is four).
+//   - That attempt lasts 15 s: three DISCOVERs, at about 0, 4 and 12 s, which
+//     any working DHCP server answers. So the board serves from about 16 s
+//     after the cable goes in, and Windows gets an address at its 28 s try.
+//     A building network whose DHCP server takes longer than that is left
+//     to the service-port guard.
+//   - IPv4 required (ipv4.may-fail no), so the profile fails as soon as DHCP
+//     does, instead of waiting on an IPv6 router advertisement that a laptop
+//     never sends.
+//
+// setup.sh creates lanConn with the same timeout and may-fail; change them
+// together.
+var lanForServicePort = [][2]string{
+	{"connection.autoconnect-retries", "1"},
+	{"ipv4.dhcp-timeout", "15"},
+	{"ipv4.may-fail", "no"},
+}
+
+// tuneLANForServicePort gives lanConn lanForServicePort, if it exists and
+// does not have it already. changed says whether it did anything.
+func tuneLANForServicePort() (changed bool, err error) {
+	if !nmConnectionExists(lanConn) {
+		return false, nil
+	}
+	fields := make([]string, len(lanForServicePort))
+	args := []string{"connection", "modify", lanConn}
+	for i, p := range lanForServicePort {
+		fields[i] = p[0]
+		args = append(args, p[0], p[1])
+	}
+	if out, err := runCmd("nmcli", "-g", strings.Join(fields, ","), "connection", "show", lanConn); err == nil {
+		have := strings.Split(out, "\n")
+		same := len(have) == len(lanForServicePort)
+		for i := 0; same && i < len(have); i++ {
+			same = strings.TrimSpace(have[i]) == lanForServicePort[i][1]
+		}
+		if same {
+			return false, nil
+		}
+	}
+	if out, err := runCmd("nmcli", args...); err != nil {
+		return false, fmt.Errorf("could not configure %s: %v\n%s", lanConn, err, out)
+	}
+	return true, nil
+}
 
 func servicePortOn(force bool) {
 	if !nmConnectionExists(serviceConn) {
@@ -122,10 +173,8 @@ func servicePortOn(force bool) {
 		"connection.autoconnect", "yes", "connection.autoconnect-priority", servicePortPriority); err != nil {
 		fail("could not enable the service port: %v\n%s", err, out)
 	}
-	if nmConnectionExists(lanConn) {
-		if out, err := runCmd("nmcli", "connection", "modify", lanConn, "connection.autoconnect-retries", "1"); err != nil {
-			fail("could not configure %s: %v\n%s", lanConn, err, out)
-		}
+	if _, err := tuneLANForServicePort(); err != nil {
+		fail("%v", err)
 	}
 	if err := config.SetServicePort(defaultConfigPath, true); err != nil {
 		fail("could not write %s: %v", defaultConfigPath, err)

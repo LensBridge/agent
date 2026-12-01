@@ -1,0 +1,14 @@
+#!/bin/sh
+# MusallahBoard service port (docs/architecture.md, section 13). Installed by
+# musallahboard-agent install-system into /etc/NetworkManager/dispatcher.d/.
+#
+# When the service port goes down (cable unplugged, `service-port off`, or the
+# service-port guard tripping), forget the leases it handed out. The guard
+# counts the devices in that file, so leases left over from earlier cables
+# (a phone an hour ago, a laptop before that) must not add up to a "network"
+# when the next laptop is plugged in. Nothing is lost: dnsmasq is
+# authoritative (dnsmasq-shared.d), so a laptop asking for its old address
+# again gets it back. A power cut skips this; tmpfiles.d clears the file at
+# boot instead.
+[ "$2" = down ] && [ "$CONNECTION_ID" = "musallahboard-service-port" ] || exit 0
+rm -f /var/lib/NetworkManager/dnsmasq-eth0.leases

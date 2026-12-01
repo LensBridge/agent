@@ -17,6 +17,10 @@
 // It keeps no state of its own: whether it is tripped is NetworkManager's
 // autoconnect setting, so an agent restart while tripped neither loses the
 // trip nor leaves the service port off for good.
+//
+// The leases file holds only the current cable's devices: a NetworkManager
+// dispatcher script deletes it whenever the service port goes down, and
+// tmpfiles.d at boot (packaging/networkmanager, packaging/tmpfiles.d).
 package portguard
 
 import (
@@ -129,7 +133,7 @@ func (g *Guard) rearm(ctx context.Context) {
 		return
 	}
 	// As `service-port on` does: one DHCP attempt, so a phone gets an
-	// address in about 30 s rather than after NetworkManager's four.
+	// address in under half a minute rather than after NetworkManager's four.
 	if out, err := g.sudoNM(ctx, "connection", "modify", LANConn, "connection.autoconnect-retries", "1"); err != nil {
 		g.d.Logger.Warn("service port: could not set the DHCP client to one attempt; a phone may wait a few minutes for an address",
 			"err", err, "out", firstLine(out))

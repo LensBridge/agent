@@ -1,8 +1,16 @@
 package packaging
 
 import (
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/LensBridge/agent/internal/core/portguard"
 )
 
 // The installed starting page is file:// and needs nothing from anyone: it
@@ -65,5 +73,74 @@ func TestCursorThemeIsTransparent(t *testing.T) {
 	}
 	if len(want) > 0 {
 		t.Errorf("not installed: %v", want)
+	}
+}
+
+// The service port's NetworkManager files name the same connection and
+// leases file as the guard, and the dispatcher script deletes the leases
+// exactly when that connection goes down.
+func TestServicePortFiles(t *testing.T) {
+	read := func(name string) string {
+		b, err := Read(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if !regexp.MustCompile(`(?m)^dhcp-authoritative$`).MatchString(read("networkmanager/dnsmasq-shared.conf")) {
+		t.Error("dnsmasq-shared.conf does not make dnsmasq authoritative")
+	}
+	if !strings.Contains(read("tmpfiles.d/musallahboard.conf"), "\nr "+portguard.LeasesPath+"\n") {
+		t.Error("tmpfiles.d does not remove " + portguard.LeasesPath + " at boot")
+	}
+	script := read("networkmanager/90-musallahboard-service-port")
+	if !strings.Contains(script, `"`+portguard.Conn+`"`) || !strings.Contains(script, " "+portguard.LeasesPath+"\n") {
+		t.Fatal("dispatcher script names another connection or leases file than the guard")
+	}
+	installed := map[string]fs.FileMode{}
+	for _, f := range System {
+		installed[f.Path] = f.Mode
+	}
+	for path, mode := range map[string]fs.FileMode{
+		"/etc/NetworkManager/dnsmasq-shared.d/musallahboard-service-port.conf": 0o644,
+		"/etc/NetworkManager/dispatcher.d/90-musallahboard-service-port":       0o755,
+		"/etc/tmpfiles.d/musallahboard.conf":                                   0o644,
+	} {
+		if installed[path] != mode {
+			t.Errorf("%s installed with mode %v, want %v", path, installed[path], mode)
+		}
+	}
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	leases := filepath.Join(dir, "leases")
+	path := filepath.Join(dir, "script")
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(script, portguard.LeasesPath, leases)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		action, conn string
+		removed      bool
+	}{
+		{"up", portguard.Conn, false},
+		{"down", portguard.LANConn, false},
+		{"down", "", false},
+		{"down", portguard.Conn, true},
+	} {
+		if err := os.WriteFile(leases, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(sh, path, "eth0", c.action)
+		cmd.Env = []string{"CONNECTION_ID=" + c.conn}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s %q: %v %s", c.action, c.conn, err, out)
+		}
+		_, err := os.Stat(leases)
+		if removed := errors.Is(err, fs.ErrNotExist); removed != c.removed {
+			t.Errorf("%s %q: leases removed = %v, want %v", c.action, c.conn, removed, c.removed)
+		}
 	}
 }
